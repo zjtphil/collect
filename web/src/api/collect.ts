@@ -29,6 +29,10 @@ export interface CollectField {
   lock_on_scan?: boolean
   /** 关联的数据集 id。非 0 时选项由数据集提供（保存时快照进 options） */
   dataset_id?: number
+  /** 附件字段的拍摄/选取提示：camera 优先调起相机，gallery 仅相册/文件，空为都提供 */
+  capture?: 'camera' | 'gallery' | ''
+  /** 单行文本字段启用扫码录入（条形码/二维码），识别结果直接填入该字段 */
+  scan_barcode?: boolean
 }
 
 /** 数据集：可复用的选项库，供单选/多选字段关联 */

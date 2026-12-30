@@ -65,7 +65,19 @@ type Field struct {
 	// DatasetID 关联的数据集。非 0 时该字段的选项来自该数据集，保存表单时
 	// 把条目快照进 Options（不引用），这样数据集后续变化不影响已建表单。
 	DatasetID uint `json:"dataset_id,omitempty"`
+	// Capture 附件字段的拍摄/选取提示：camera（优先调起相机）、gallery（仅相册/文件）、
+	// 空表示两者都提供。仅对附件字段生效，不改变后端存储协议。
+	Capture string `json:"capture,omitempty"`
+	// ScanBarcode 文本字段启用扫码录入（条形码/二维码），识别出的字符串直接填入该字段。
+	// 仅对非维度的单行文本字段生效，服务端仍按普通文本规则校验与判重。
+	ScanBarcode bool `json:"scan_barcode,omitempty"`
 }
+
+// 附件拍摄方式的白名单。
+const (
+	FieldCaptureCamera  = "camera"
+	FieldCaptureGallery = "gallery"
+)
 
 // NormalizeFields 校验并规范化字段定义：生成缺失的 key、去重选项、夹取
 // max_files。任何非法输入返回带字段定位的中文错误。
@@ -107,6 +119,17 @@ func NormalizeFields(in []Field) ([]Field, error) {
 			return nil, fmt.Errorf("第 %d 个字段（%s）附件不能作为扫码维度", i+1, label)
 		}
 
+		capture := strings.TrimSpace(f.Capture)
+		if capture != "" && capture != FieldCaptureCamera && capture != FieldCaptureGallery {
+			return nil, fmt.Errorf("第 %d 个字段（%s）拍摄方式不支持", i+1, label)
+		}
+		if capture != "" && f.Type != FieldFile {
+			return nil, fmt.Errorf("第 %d 个字段（%s）拍摄方式仅适用于附件字段", i+1, label)
+		}
+		if f.ScanBarcode && (f.Type != FieldText || f.Dimension) {
+			return nil, fmt.Errorf("第 %d 个字段（%s）扫码录入仅适用于非维度的单行文本字段", i+1, label)
+		}
+
 		nf := Field{
 			Label:        label,
 			Type:         f.Type,
@@ -116,6 +139,8 @@ func NormalizeFields(in []Field) ([]Field, error) {
 			Dimension:    f.Dimension,
 			LockOnScan:   f.LockOnScan,
 			DatasetID:    f.DatasetID,
+			Capture:      capture,
+			ScanBarcode:  f.ScanBarcode,
 		}
 
 		switch f.Type {

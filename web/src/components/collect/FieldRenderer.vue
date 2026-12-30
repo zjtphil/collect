@@ -13,15 +13,27 @@
     </label>
 
     <div :class="locked ? 'pointer-events-none select-none opacity-70' : ''">
-    <!-- 单行文本 -->
-    <input
-      v-if="field.type === 'text'"
-      type="text"
-      class="input-field w-full"
-      :placeholder="field.placeholder || `请输入${field.label}`"
-      :value="modelValue as string"
-      @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
-    />
+    <!-- 单行文本（可启用扫码录入） -->
+    <div v-if="field.type === 'text'" class="flex items-center gap-2">
+      <input
+        type="text"
+        class="input-field w-full min-w-0"
+        :placeholder="field.placeholder || `请输入${field.label}`"
+        :value="modelValue as string"
+        @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
+      />
+      <button
+        v-if="field.scan_barcode"
+        type="button"
+        class="btn-secondary shrink-0 !px-3 !py-2 text-sm inline-flex items-center gap-1"
+        @click="scannerOpen = true"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7V5a1 1 0 011-1h2M4 17v2a1 1 0 001 1h2m10-16h2a1 1 0 011 1v2m0 10v2a1 1 0 01-1 1h-2M7 12h10" />
+        </svg>
+        扫码
+      </button>
+    </div>
 
     <!-- 多行文本 -->
     <textarea
@@ -117,22 +129,56 @@
       </label>
     </div>
 
-    <!-- 附件 -->
+    <!-- 附件（支持拍照上传，拍摄方式由字段 capture 属性控制） -->
     <div v-else-if="field.type === 'file'" class="space-y-2">
       <div
         v-if="(refs || []).length < maxFiles"
         class="rounded-xl border-2 border-dashed border-border p-4 text-center"
       >
         <input
-          :ref="(el) => (fileInputs[field.key] = el as HTMLInputElement)"
+          :ref="(el) => (cameraInputs[field.key] = el as HTMLInputElement)"
           type="file"
+          accept="image/*"
+          capture="environment"
           class="hidden"
           @change="onPickFiles"
         />
-        <button type="button" class="btn-secondary !px-4 !py-2 text-sm" @click="fileInputs[field.key]?.click()">
-          选择文件
-        </button>
-        <p class="text-xs text-muted-foreground mt-2">单个不超过 20MB，最多 {{ maxFiles }} 个</p>
+        <input
+          :ref="(el) => (fileInputs[field.key] = el as HTMLInputElement)"
+          type="file"
+          :accept="field.capture === 'camera' ? 'image/*' : undefined"
+          class="hidden"
+          @change="onPickFiles"
+        />
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <button
+            v-if="field.capture !== 'gallery'"
+            type="button"
+            class="btn-secondary !px-4 !py-2 text-sm"
+            @click="cameraInputs[field.key]?.click()"
+          >
+            拍照上传
+          </button>
+          <button
+            v-if="field.capture !== 'camera'"
+            type="button"
+            class="btn-secondary !px-4 !py-2 text-sm"
+            @click="fileInputs[field.key]?.click()"
+          >
+            选择文件
+          </button>
+          <button
+            v-else
+            type="button"
+            class="btn-secondary !px-4 !py-2 text-sm"
+            @click="fileInputs[field.key]?.click()"
+          >
+            从相册选
+          </button>
+        </div>
+        <p class="text-xs text-muted-foreground mt-2">
+          单个不超过 20MB，最多 {{ maxFiles }} 个<template v-if="field.capture !== 'gallery'">；拍照会自动压缩</template>
+        </p>
       </div>
       <ul v-if="(refs || []).length" class="space-y-1.5">
         <li
@@ -148,11 +194,13 @@
       <p v-if="uploadError" class="text-xs text-red-500">{{ uploadError }}</p>
     </div>
     </div>
+    <BarcodeScanner :open="scannerOpen" @close="scannerOpen = false" @scan="onBarcodeScanned" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import BarcodeScanner from './BarcodeScanner.vue'
 import {
   uploadPublicAttachment,
   type CollectField,
@@ -173,9 +221,11 @@ const emit = defineEmits<{
 }>()
 
 const fileInputs = ref<Record<string, HTMLInputElement | null>>({})
+const cameraInputs = ref<Record<string, HTMLInputElement | null>>({})
 const dateInputs = ref<Record<string, HTMLInputElement | null>>({})
 const uploading = ref(false)
 const uploadError = ref('')
+const scannerOpen = ref(false)
 
 const refs = computed<FileRef[] | null>(() => {
   if (props.field.type !== 'file') return null
@@ -243,7 +293,8 @@ async function onPickFiles(e: Event) {
         uploadError.value = `「${file.name}」超过 20MB`
         continue
       }
-      const res = await uploadPublicAttachment(props.token, file, props.editCode)
+      const toUpload = await compressPhoto(file)
+      const res = await uploadPublicAttachment(props.token, toUpload, props.editCode)
       if (res.data?.code === 0) {
         next.push({ key: res.data.data.key, name: res.data.data.name, size: res.data.data.size })
       } else {
@@ -254,6 +305,37 @@ async function onPickFiles(e: Event) {
   } finally {
     uploading.value = false
   }
+}
+
+// compressPhoto 手机直出照片常有几 MB，这里缩到长边 1600px、JPEG 0.82 再上传；
+// createImageBitmap 会自动处理 EXIF 方向。解码失败或压缩无收益时原样上传兜底。
+async function compressPhoto(file: File): Promise<File> {
+  if (!file.type.startsWith('image/') || typeof createImageBitmap !== 'function') return file
+  try {
+    const bitmap = await createImageBitmap(file)
+    const ctx = document.createElement('canvas').getContext('2d')
+    if (!ctx) {
+      bitmap.close()
+      return file
+    }
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
+    ctx.canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    ctx.canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    ctx.drawImage(bitmap, 0, 0, ctx.canvas.width, ctx.canvas.height)
+    bitmap.close()
+    const blob = await new Promise<Blob | null>((resolve) =>
+      ctx.canvas.toBlob(resolve, 'image/jpeg', 0.82),
+    )
+    if (!blob || blob.size >= file.size) return file
+    return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
+  } catch {
+    return file
+  }
+}
+
+function onBarcodeScanned(text: string) {
+  emit('update:modelValue', text)
+  scannerOpen.value = false
 }
 
 function removeRef(i: number) {

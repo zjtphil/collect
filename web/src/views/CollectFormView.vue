@@ -93,7 +93,7 @@
                   :key="f.key"
                   :ref="(el) => (rendererRefs[f.key] = el as InstanceType<typeof FieldRenderer>)"
                   :field="f"
-                  :token="token"
+                  :token="tokenForSubmit || token"
                   :edit-code="code"
                   :locked="isLockedByScan(f.key)"
                   v-model="localValues[f.key]"
@@ -271,7 +271,7 @@ function applyDefaults() {
 
 async function loadMine() {
   try {
-    const res = await getMyResponse(token.value, code.value)
+    const res = await getMyResponse(tokenForSubmit.value || token.value, code.value)
     if (res.data?.code === 0) {
       const data = res.data.data
       recordStatus.value = data.status || ''
@@ -397,7 +397,7 @@ function normalizeStatus(s: unknown): RecordStatus {
 function copyEditLink() {
   // BASE_URL 兼容飞牛网关部署（/app/techfunway-collect/）与直连部署（/）。
   const base = import.meta.env.BASE_URL || '/'
-  const url = `${window.location.origin}${base}f/${token.value}?code=${editCode.value}`
+  const url = `${window.location.origin}${base}f/${tokenForSubmit.value || token.value}?code=${editCode.value}`
   // 查看码与修改码是同一个码，区别只在这条记录能不能改。
   copyText(url)
 }

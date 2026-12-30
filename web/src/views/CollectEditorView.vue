@@ -153,7 +153,25 @@
                     </select>
                     个文件
                   </label>
+                  <label class="inline-flex items-center gap-1.5 text-sm text-foreground">
+                    拍摄方式
+                    <select v-model="f.capture" class="input-field !w-32 !py-1">
+                      <option value="">拍照或相册</option>
+                      <option value="camera">优先拍照</option>
+                      <option value="gallery">仅相册/文件</option>
+                    </select>
+                  </label>
                 </template>
+
+                <!-- 扫码录入：单行文本字段可用摄像头/相册识别条码或二维码后回填 -->
+                <label
+                  v-if="f.type === 'text' && !f.dimension"
+                  class="inline-flex items-center gap-1.5 text-sm cursor-pointer"
+                  :class="f.scan_barcode ? 'text-brand-600 dark:text-brand-400 font-medium' : 'text-foreground'"
+                >
+                  <input v-model="f.scan_barcode" type="checkbox" class="accent-brand-600" />
+                  扫码录入（条码/二维码）
+                </label>
 
                 <!-- 扫码维度：勾上后该字段的取值由二维码短码决定，一个表单可有多维度 -->
                 <label
@@ -416,6 +434,8 @@ function addField(type: FieldType) {
     dimension: false,
     lock_on_scan: true,
     dataset_id: 0,
+    capture: '',
+    scan_barcode: false,
   } as DesignField)
 }
 
@@ -546,6 +566,8 @@ async function save() {
     dimension: f.type === 'file' ? undefined : (f.dimension || undefined),
     lock_on_scan: f.type === 'file' || !f.dimension ? undefined : f.lock_on_scan,
     dataset_id: f.dataset_id || undefined,
+    capture: f.type === 'file' ? (f.capture || undefined) : undefined,
+    scan_barcode: f.type === 'text' && !f.dimension ? (f.scan_barcode || undefined) : undefined,
   }))
   // 新建字段的 key 由后端生成；判重字段若是新建字段（以 uid: 前缀识别），
   // 用其保存后返回的真实 key 回填。先以 uid 占位，创建成功后再一次性更新。
@@ -645,7 +667,7 @@ async function save() {
 // fieldsChanged 判断字段定义相对加载时是否有改动。
 //
 // 只比较真正影响提交含义的部分：标签、类型、必填、选项、维度、锁定、数据集、
-// 默认值、占位提示、附件数。用来在「已有提交」的表单上拦住字段修改，
+// 默认值、占位提示、附件数、拍摄方式、扫码录入。用来在「已有提交」的表单上拦住字段修改，
 // 避免用户以为保存成功、实际被后端丢弃。
 function fieldsChanged(): boolean {
   const snap = originalFields.value
@@ -662,6 +684,8 @@ function fieldsChanged(): boolean {
       default_value: (f as DesignField).default_value ?? '',
       placeholder: String((f as DesignField).placeholder ?? '').trim(),
       max_files: (f as DesignField).max_files || 0,
+      capture: (f as DesignField).capture || '',
+      scan_barcode: !!(f as DesignField).scan_barcode,
     })
   for (let i = 0; i < snap.length; i++) {
     if (pick(snap[i]) !== pick(fields.value[i])) return true

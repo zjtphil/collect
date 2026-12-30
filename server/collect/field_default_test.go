@@ -105,3 +105,59 @@ func TestDefaultValueSurvivesCollectionRoundTrip(t *testing.T) {
 		t.Fatalf("select default lost: %v", second["default_value"])
 	}
 }
+
+// TestCaptureAndScanBarcodeAttributes 拍照与扫码录入属性随字段定义保存并读回。
+func TestCaptureAndScanBarcodeAttributes(t *testing.T) {
+	r, _ := newTestAPI(t)
+	w, parsed := doJSON(t, r, http.MethodPost, "/api/collect/collections", 1, gin.H{
+		"title": "拍照与扫码",
+		"fields": []Field{
+			{Key: "f_code", Label: "条码", Type: FieldText, Required: true, ScanBarcode: true},
+			{Key: "f_photo", Label: "现场照片", Type: FieldFile, Capture: FieldCaptureCamera, MaxFiles: 2},
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("create = %d %s", w.Code, w.Body.String())
+	}
+	created := dataMap(t, parsed)
+	id := uint(created["id"].(float64))
+
+	_, got := doJSON(t, r, http.MethodGet, "/api/collect/collections/"+itoa(id), 1, nil)
+	fields, _ := dataMap(t, got)["fields"].([]interface{})
+	if len(fields) != 2 {
+		t.Fatalf("fields = %d", len(fields))
+	}
+	first := fields[0].(map[string]interface{})
+	if first["scan_barcode"] != true {
+		t.Fatalf("scan_barcode lost: %v", first["scan_barcode"])
+	}
+	second := fields[1].(map[string]interface{})
+	if second["capture"] != "camera" {
+		t.Fatalf("capture lost: %v", second["capture"])
+	}
+}
+
+// TestCaptureAndScanBarcodeValidation 新属性只能用在对应字段类型上。
+func TestCaptureAndScanBarcodeValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		f    Field
+		want string
+	}{
+		{"非法拍摄方式", Field{Label: "照片", Type: FieldFile, Capture: "selfie"}, "拍摄方式不支持"},
+		{"拍摄方式用于文本", Field{Label: "名称", Type: FieldText, Capture: FieldCaptureCamera}, "仅适用于附件字段"},
+		{"扫码录入用于数字", Field{Label: "数量", Type: FieldNumber, ScanBarcode: true}, "仅适用于非维度的单行文本字段"},
+		{"扫码录入用于维度", Field{Label: "条码", Type: FieldText, Dimension: true, ScanBarcode: true}, "仅适用于非维度的单行文本字段"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NormalizeFields([]Field{tc.f})
+			if err == nil {
+				t.Fatalf("want error containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %q, want containing %q", err.Error(), tc.want)
+			}
+		})
+	}
+}
